@@ -1,0 +1,9 @@
+{
+  "file_name": "synthetic_transparent.tiff",
+  "size_inches": [3.2, 2.4],
+  "resolution_dpi": 300,
+  "color_mode": "RGBA",
+  "compression": "deflate",
+  "transparency": "preserve",
+  "max_file_size": "5 MB"
+}

@@ -1,0 +1,11 @@
+{
+  "file_name": "synthetic_cmyk.tif",
+  "format": "tif",
+  "physical_size": {"width": 80, "height": 60, "unit": "mm"},
+  "dpi": 300,
+  "color_mode": "CMYK",
+  "tiff": {"compression": "LZW"},
+  "transparency": "flatten",
+  "background": "white",
+  "max_file_size_bytes": 5000000
+}

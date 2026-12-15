@@ -1,0 +1,12 @@
+{
+  "file_name": "synthetic_rgb.tiff",
+  "format": "TIFF",
+  "size_mm": [80, 60],
+  "resolution": {"dpi": 300},
+  "color_mode": "RGB",
+  "compression": "LZW",
+  "transparency": {"flatten": true, "background": "white"},
+  "font": {"family": "DejaVu Sans", "min_size_pt": 6},
+  "min_line_width_pt": 0.5,
+  "max_file_size": "5 MiB"
+}

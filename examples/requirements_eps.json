@@ -1,0 +1,12 @@
+{
+  "file_name": "synthetic_vector.eps",
+  "format": "EPS",
+  "size_mm": {"width": 90, "height": 65},
+  "color_mode": "RGB",
+  "preserve_vector": true,
+  "font": {"family": "DejaVu Sans", "min_size_pt": 6, "embed": true, "type": "Type 3"},
+  "transparent": false,
+  "background": "white",
+  "min_line_width_pt": 0.5,
+  "max_file_size": "5 MiB"
+}

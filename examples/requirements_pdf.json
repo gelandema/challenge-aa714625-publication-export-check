@@ -1,0 +1,12 @@
+{
+  "file_name": "synthetic_vector.pdf",
+  "format": "PDF",
+  "physical_size": {"width_mm": 90, "height_mm": 65},
+  "color_mode": "RGB",
+  "vector": true,
+  "font": {"family": "DejaVu Sans", "min_size_pt": 6, "embed": true, "type": "Type 42"},
+  "background": "white",
+  "transparent": false,
+  "min_line_width_pt": 0.5,
+  "max_file_size": "2 MiB"
+}
