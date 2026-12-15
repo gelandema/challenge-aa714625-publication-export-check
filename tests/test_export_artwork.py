@@ -5,6 +5,7 @@ import copy
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,7 +33,7 @@ class ExportIntegrationTests(unittest.TestCase):
     def example(self, name):
         return json.loads((ROOT / "examples" / f"requirements_{name}.json").read_text(encoding="utf-8"))
 
-    def execute(self, requirements, plot_text=None, contract=None, case_id="synthetic-case", verify=False):
+    def execute(self, requirements, plot_text=None, contract=None, case_id="synthetic-case", verify=False, env_overrides=None):
         self.counter += 1
         case_dir = self.work / f"input_{self.counter}"
         out = self.work / f"output_{self.counter}"
@@ -47,6 +48,8 @@ class ExportIntegrationTests(unittest.TestCase):
             (case_dir / "task.md").write_text("Synthetic dynamic-contract test", encoding="utf-8")
         command = [sys.executable, str(RESOURCES / "export_artwork.py"), str(req_path), str(plot_path), str(out)]
         env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        if env_overrides:
+            env.update(env_overrides)
         completed = subprocess.run(command, capture_output=True, text=True, timeout=150, env=env)
         preflight = json.loads((out / "preflight.json").read_text(encoding="utf-8"))
         result = json.loads((out / "result.json").read_text(encoding="utf-8"))
@@ -421,6 +424,161 @@ class ExportIntegrationTests(unittest.TestCase):
         raster = run["preflight"]["independent_measurements"]["color_evidence"]["raster_color_evidence"]
         self.assertTrue(any(item["decoded"] and item["non_gray_sampled_pixels"] for item in raster))
         self.assertFalse(run["preflight"]["source_geometry_metrics"]["raster_components"][0]["detail_upscaled_by_exporter"])
+
+
+    def test_35_pdf_poppler_fallback_real_export_and_verify(self):
+        missing = [name for name in ("pdfinfo", "pdffonts", "pdfimages", "pdftotext", "pdftoppm")
+                   if shutil.which(name) is None]
+        if missing:
+            self.skipTest("real Poppler integration requires: " + ", ".join(missing))
+        environment = {"ARTWORK_DISABLE_PYMUPDF": "1"}
+        run = self.execute(self.example("pdf"), verify=True, env_overrides=environment)
+        self.assertTechnicalPass(run)
+        measured = run["preflight"]["independent_measurements"]
+        self.assertEqual(measured["engine"], "poppler")
+        self.assertFalse(measured["pymupdf_used"])
+        self.assertEqual(measured["page_count"], 1)
+        self.assertFalse(measured["needs_password"])
+        self.assertAlmostEqual(measured["physical_width_mm"], 90, places=3)
+        self.assertAlmostEqual(measured["physical_height_mm"], 65, places=3)
+        self.assertTrue(measured["has_vector_content"])
+        self.assertGreater(measured["drawing_count"], 0)
+        self.assertGreater(measured["content_stream_bytes"], 0)
+        self.assertGreater(measured["text_character_count"], 0)
+        self.assertGreater(measured["operators"]["path_paint"], 0)
+        self.assertEqual(measured["text_font_sizes_pt"], [6.0, 7.0, 10.0, 12.0])
+        self.assertTrue(measured["font_resources"])
+        self.assertTrue(all(item["embedded"] for item in measured["font_resources"]))
+        self.assertTrue(all(item["resolved_type"] == "TrueType" for item in measured["font_resources"]))
+        self.assertEqual(measured["image_count"], 0)
+        self.assertEqual(measured["raster_components"], [])
+        self.assertEqual(measured["render"]["status"], "rendered_with_poppler")
+        self.assertEqual(measured["render"]["returncode"], 0)
+        self.assertIsNone(measured["vector_dpi"])
+        for name, record in measured["poppler_commands"].items():
+            with self.subTest(command=name):
+                self.assertTrue(record["available"])
+                self.assertEqual(record["status"], "completed")
+                self.assertEqual(record["returncode"], 0)
+                self.assertTrue(record["executions"])
+        with Image.open(run["out"] / "preview.png") as preview:
+            preview.load()
+            self.assertEqual(preview.format, "PNG")
+            self.assertEqual(list(preview.size), measured["render_preview_pixels"])
+            self.assertEqual(preview.size, (341, 246))
+        audit = json.loads((run["out"] / "run_audit.json").read_text(encoding="utf-8"))
+        self.assertIsNone(audit["pymupdf"])
+        self.assertEqual(audit["pymupdf_status"], "disabled_by_ARTWORK_DISABLE_PYMUPDF")
+        self.assertFalse(audit["pymupdf_module_loaded"])
+        self.assertEqual(audit["pdf_inspection_engine"], "poppler")
+        self.assertEqual(run["verified"].returncode, 0, run["verified"].stdout + run["verified"].stderr)
+        self.assertTrue(run["verification"]["verification_pass"])
+        self.assertTrue(run["verification"]["all_pass"])
+        self.assertEqual(run["verification"]["mismatch_count"], 0)
+        self.assertEqual(run["verification"]["reopened_measurements"]["engine"], "poppler")
+
+        # Exercise a real embedded image as well as the no-raster example above.
+        raster_plot = """import matplotlib.pyplot as plt
+import numpy as np
+def make_figure():
+    x = np.linspace(0, 2*np.pi, 40)
+    fig, ax = plt.subplots(figsize=(3.6, 2.7), dpi=120, constrained_layout=True)
+    ax.imshow(np.arange(120).reshape(10, 12), cmap='viridis', origin='lower', resample=False,
+              extent=(0, 2*np.pi, -1, 1), aspect='auto', interpolation='nearest')
+    ax.plot(x, np.sin(x), color='#bf4e30', linewidth=1.2)
+    ax.set_xticks([0, 2*np.pi], labels=['0', '2π'])
+    ax.set_yticks([-1, 1])
+    ax.set_title('native raster measurement', fontfamily='DejaVu Sans')
+    return fig
+"""
+        raster_run = self.execute(self.example("pdf"), plot_text=raster_plot, verify=True, env_overrides=environment)
+        self.assertTechnicalPass(raster_run)
+        raster_measured = raster_run["preflight"]["independent_measurements"]
+        components = [item for item in raster_measured["raster_components"] if item["image_type"] == "image"]
+        self.assertTrue(components)
+        # Independently rerun the actual executable: the PDF backend may rasterize
+        # at canvas resolution, so the test compares embedded-file pixels, not the
+        # pre-export NumPy array shape or an exporter claim.
+        image_listing = subprocess.run(
+            [shutil.which("pdfimages"), "-f", "1", "-l", "1", "-list",
+             str(raster_run["out"] / "synthetic_vector.pdf")],
+            capture_output=True, text=True, timeout=90, check=True).stdout
+        image_row = next(line.split() for line in image_listing.splitlines()
+                         if len(line.split()) >= 16 and line.split()[2] == "image")
+        self.assertEqual(components[0]["native_width_px"], int(image_row[3]))
+        self.assertEqual(components[0]["native_height_px"], int(image_row[4]))
+        self.assertEqual(components[0]["effective_dpi_x"], float(image_row[12]))
+        self.assertEqual(components[0]["effective_dpi_y"], float(image_row[13]))
+        self.assertGreater(components[0]["effective_dpi_x"], 0)
+        self.assertGreater(components[0]["effective_dpi_y"], 0)
+        self.assertAlmostEqual(components[0]["displayed_width_in"],
+                               components[0]["native_width_px"] / components[0]["effective_dpi_x"], places=5)
+        self.assertAlmostEqual(components[0]["displayed_height_in"],
+                               components[0]["native_height_px"] / components[0]["effective_dpi_y"], places=5)
+        self.assertEqual(raster_run["verification"]["mismatch_count"], 0)
+        self.assertTrue(raster_run["verification"]["all_pass"])
+
+    def test_36_pdf_without_fitz_or_poppler_is_real_nonpass(self):
+        empty_path = self.work / "no_executables_here"
+        empty_path.mkdir()
+        environment = {"ARTWORK_DISABLE_PYMUPDF": "1", "PATH": str(empty_path)}
+        run = self.execute(self.example("pdf"), verify=True, env_overrides=environment)
+        self.assertEqual(run["completed"].returncode, 1, run["completed"].stdout + run["completed"].stderr)
+        self.assertTrue((run["out"] / "synthetic_vector.pdf").is_file())
+        self.assertFalse((run["out"] / "preview.png").exists())
+        self.assertFalse(run["preflight"]["all_pass"])
+        self.assertFalse(run["preflight"]["checks"]["readable"]["pass"])
+        self.assertFalse(run["preflight"]["checks"]["render"]["pass"])
+        self.assertEqual(run["preflight"]["checks"]["render"]["status"], "non_pass")
+        measured = run["preflight"]["independent_measurements"]
+        self.assertEqual(measured["engine"], "poppler")
+        self.assertFalse(measured["pymupdf_used"])
+        self.assertFalse(measured["readable"])
+        self.assertFalse(measured["decode_ok"])
+        self.assertEqual(measured["render"]["status"], "limitation")
+        self.assertIn("not found", measured["render"]["limitation"])
+        self.assertIn("PyMuPDF unavailable", measured["render"]["limitation"])
+        self.assertTrue(all(record["status"] == "unavailable" for record in measured["poppler_commands"].values()))
+        audit = json.loads((run["out"] / "run_audit.json").read_text(encoding="utf-8"))
+        self.assertIsNone(audit["pymupdf"])
+        self.assertFalse(audit["pymupdf_module_loaded"])
+        self.assertEqual(run["verified"].returncode, 1, run["verified"].stdout + run["verified"].stderr)
+        self.assertTrue(run["verification"]["verification_pass"])
+        self.assertFalse(run["verification"]["all_pass"])
+        self.assertEqual(run["verification"]["mismatch_count"], 0)
+
+    def test_37_poppler_unknown_rgb_raster_color_is_not_faked_gray(self):
+        missing = [name for name in ("pdfinfo", "pdffonts", "pdfimages", "pdftotext", "pdftoppm")
+                   if shutil.which(name) is None]
+        if missing:
+            self.skipTest("real Poppler integration requires: " + ", ".join(missing))
+        req = self.example("pdf")
+        req.pop("font", None)
+        req["color_mode"] = "grayscale"
+        plot = """import matplotlib.pyplot as plt
+import numpy as np
+def make_figure():
+    fig, ax = plt.subplots(figsize=(4,3), constrained_layout=True)
+    ax.imshow(np.array([[[1.,0.,0.],[0.,1.,0.]],[[0.,0.,1.],[1.,1.,0.]]]))
+    ax.axis('off')
+    return fig
+"""
+        run = self.execute(req, plot_text=plot, verify=True, env_overrides={"ARTWORK_DISABLE_PYMUPDF": "1"})
+        self.assertEqual(run["completed"].returncode, 1, run["completed"].stdout + run["completed"].stderr)
+        measured = run["preflight"]["independent_measurements"]
+        self.assertTrue(measured["readable"])
+        self.assertTrue(measured["render"]["pass"])
+        self.assertTrue(measured["raster_components"])
+        self.assertEqual(measured["base_color_mode"], "not_determined")
+        self.assertFalse(run["preflight"]["checks"]["color_mode"]["pass"])
+        self.assertTrue(all(item["pixel_decoding_performed"] is False
+                            for item in measured["color_evidence"]["raster_color_evidence"]))
+        self.assertTrue(any(limitation for limitation in measured["limitations"]
+                            if "does not decode pixel channel equality" in limitation))
+        self.assertEqual(run["verified"].returncode, 1, run["verified"].stdout + run["verified"].stderr)
+        self.assertTrue(run["verification"]["verification_pass"])
+        self.assertFalse(run["verification"]["all_pass"])
+        self.assertEqual(run["verification"]["mismatch_count"], 0)
 
 
 if __name__ == "__main__":

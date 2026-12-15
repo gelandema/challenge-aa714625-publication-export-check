@@ -4,7 +4,7 @@
 
 ## 1. 运行环境与精确接口
 
-依赖：Python 3、Matplotlib、Pillow、PyMuPDF、NumPy。Ghostscript 仅用于可选的 EPS 真实渲染，不作为结构检查的替代品。Pillow/PyMuPDF 的解码或渲染不表示已验证任何外部投稿软件兼容性。
+依赖：Python 3、Matplotlib、Pillow、NumPy。PyMuPDF 是可选的 PDF 优先检查器，不再是顶层强制导入；没有它时，PDF 可通过 PATH 中由 `shutil.which` 发现的标准 Poppler `pdfinfo/pdffonts/pdfimages/pdftotext/pdftoppm` 做真实测量与渲染。没有任何个人安装绝对路径依赖；两组 PDF 检查能力都缺失时是明确 non_pass。Ghostscript 仅用于可选的 EPS 真实渲染，不作为结构检查的替代品，其降级边界不变。Pillow/PyMuPDF/Poppler 的解码或渲染不表示已验证任何外部投稿软件兼容性。
 
 核心脚本位于 `resources/export_artwork.py`，必须且只接受以下三个位置参数：
 
@@ -70,6 +70,12 @@ def make_figure():
 设置页面 `figsize`、背景/透明及 `pdf.fonttype/pdf.use14corefonts`，固定 Creator/Producer/Title/CreationDate 元数据。PyMuPDF 重开检查单页、加密状态、页面 points/mm、内容流、drawing、文字 span、实际字体程序与 Type 3 CharProcs、内嵌图像颜色/原生像素/effective DPI。
 
 必须实际执行页面渲染，才写 `rendered_with_pymupdf`。预览的 96 DPI 只记录为预览采样参数，`vector_dpi=null`，不把页面称为某 DPI 的矢量文件。透明白底边缘采用已说明的两像素渲染边界抗锯齿排除；保留另一份未经白底合成的 alpha 实测。
+
+PyMuPDF 导入失败时，`engine=poppler` 的降级路径仍然重开实际 PDF：`pdfinfo -box` 测页数、加密状态和首页 points/mm，`pdffonts` 测实际 type/encoding/emb/sub，`pdfimages -list` 测内嵌图像的原生像素与 effective x/y PPI，`pdftotext` 测文本字符。标准库定位真正的 `/Page` `/Contents` indirect objects、解码内容流并解析 `Tf/Tj/TJ`、路径 paint、`w`、`gs` 和颜色操作符；字号、线宽、矢量状态均不来自作图内存声明。`pdftoppm -r 96 -png` 实际渲染后由 Pillow 解码，并复用原生像素、alpha、白底合成边缘和预览函数，成功时才写 `rendered_with_poppler`。所有命令的 PATH 发现、返回码、执行参数与 stdout/stderr 哈希记录于 `poppler_commands`，非零返回或字段无法安全解析时不会通过。
+
+标准库内容流路径当前支持传统 indirect `/Page`/`/Contents`、无过滤、Flate、ASCII85、ASCIIHex、RunLength；object stream、LZW 内容流及 DecodeParms predictor 会明确限制/失败，不套用 PyMuPDF 能力结论。真实 `rg/RG/g/G/k/K` 与 `pdfimages` color space 用于颜色证据；RGB/ICC/Lab/indexed 标签本身不能证明像素是彩色还是全灰，未解码颜色一律 `not_determined`，从而让相应颜色检查 non_pass。`pdftoppm` 合成图不自动证明矢量或 PDF 页 alpha 保留，透明度另由真实 ExtGState/图像与像素证据约束。缺少必要 Poppler 命令时 `readable/render` 均不通过且无伪预览。
+
+`ARTWORK_DISABLE_PYMUPDF=1` 仅用于测试强制走上述真实降级路径并模拟官方容器缺库；正常调用不需要设置。原 PyMuPDF 正路径、Matplotlib 导出及 TIFF/EPS 检查不变。完整 37 项集成测试及保留产物见 `SUBMISSION.md`。
 
 ### EPS
 

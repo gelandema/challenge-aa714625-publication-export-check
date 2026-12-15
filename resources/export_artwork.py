@@ -37,7 +37,18 @@ from matplotlib.lines import Line2D
 from matplotlib.patches import Patch
 from matplotlib.text import Text
 import numpy as np
-import pymupdf as fitz
+
+# PyMuPDF is the preferred PDF inspector, but a broken/minimal container must not
+# prevent TIFF/EPS export or the measured Poppler PDF fallback from starting.
+fitz = None
+FITZ_IMPORT_ERROR = None
+if os.environ.get("ARTWORK_DISABLE_PYMUPDF") == "1":
+    FITZ_IMPORT_ERROR = "disabled by ARTWORK_DISABLE_PYMUPDF=1"
+else:
+    try:
+        import pymupdf as fitz
+    except Exception as exc:
+        FITZ_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
 from PIL import Image, ImageCms
 
 from artwork_requirements import RequirementError, load_requirements
@@ -549,7 +560,10 @@ def build_checks(requirements, measured, source, target):
     else:
         has_transparency = alpha_evidence.get("transparency_present", False)
         transparency_pass = has_transparency if req["transparent"] else not has_transparency
-        if req["flatten"] and fmt == "pdf" and measured.get("drawing_opacity_min", 1.0) < 0.999999:
+        opacity_minimum = measured.get("drawing_opacity_min", 1.0)
+        opacity_unresolved = fmt == "pdf" and (
+            opacity_minimum is None or measured.get("drawing_opacity_measurement_complete", True) is False)
+        if req["flatten"] and fmt == "pdf" and (opacity_unresolved or opacity_minimum < 0.999999):
             transparency_pass = False
         transparency_measured = {"transparency_present": has_transparency, "alpha_min": alpha_evidence.get("alpha_min"),
                                  "alpha_max": alpha_evidence.get("alpha_max"), "file_mode": measured.get("file_mode"),
@@ -561,7 +575,7 @@ def build_checks(requirements, measured, source, target):
                                {"readable": measured.get("readable"), "decode_ok": measured.get("decode_ok"), "has_content": measured.get("has_content"), "errors": measured.get("errors")},
                                bool(measured.get("readable")))
     render = measured.get("render", {"status": "fail", "pass": False})
-    checks["render"] = check("actual TIFF decode/PDF PyMuPDF render; EPS Ghostscript render when available (otherwise non_pass limitation)", render, bool(render.get("pass")), status="pass" if render.get("pass") else "non_pass")
+    checks["render"] = check("actual TIFF decode/PDF PyMuPDF or Poppler render; EPS Ghostscript render when available (otherwise non_pass limitation)", render, bool(render.get("pass")), status="pass" if render.get("pass") else "non_pass")
     if fmt in {"pdf", "eps"}:
         has_vector = bool(measured.get("has_vector_content"))
         vector_pass = has_vector if req["vector"] is True else bool(measured.get("has_content"))
@@ -788,7 +802,11 @@ def run_export(requirements_path, plot_path, output_dir):
                 checks = build_checks(requirements, measured, source, target)
                 preflight = preflight_document(requirements, source, measured, checks, target, requirements_path, plot_path, operations)
                 audit = {"tool_version": TOOL_VERSION, "python": platform.python_version(), "matplotlib": matplotlib.__version__,
-                         "pillow": Image.__version__, "pymupdf": fitz.VersionBind,
+                         "pillow": Image.__version__, "pymupdf": fitz.VersionBind if fitz is not None else None,
+                         "pymupdf_status": "disabled_by_ARTWORK_DISABLE_PYMUPDF" if os.environ.get("ARTWORK_DISABLE_PYMUPDF") == "1"
+                                           else "available" if fitz is not None else "unavailable",
+                         "pymupdf_module_loaded": bool(sys.modules.get("pymupdf") or sys.modules.get("fitz")),
+                         "pdf_inspection_engine": measured.get("engine") if requirements["format"] == "pdf" else None,
                          "requirements": {"name": requirements_path.name, "sha256": sha256(requirements_path)},
                          "plot_script": {"name": plot_path.name, "sha256": sha256(plot_path)},
                          "target": preflight["artifact"], "presentation_operations": operations,

@@ -44,7 +44,7 @@ python /skills/weekly-skill/resources/harbor_case.py finalize --case /input/case
 
 - 严格使用 `file_name` 指定的 basename 和实际格式。设置 `figsize=width_mm/25.4,height_mm/25.4`；TIFF 按整数像素量化画布，不以插值制造细节，禁止用 `bbox_inches='tight'` 偷偷改变物理页面。
 - TIFF 用 Pillow 真正解码并检查签名、原生像素、DPI、物理尺寸、mode、压缩 tag、帧数和 ICC。LZW/Deflate 必须对应真实压缩。CMYK 只声明真实 TIFF 栅格转换；无 ICC 时不是色彩管理认证。
-- PDF 用 PyMuPDF 检查单页页面点尺寸、字体资源与真实嵌入、矢量/内嵌栅格及实际渲染。EPS 解析 `%!PS-Adobe-/EPSF`、BoundingBox/HiResBoundingBox、showpage、有效页面操作符与内嵌字体。
+- PDF 优先用 PyMuPDF 检查单页页面点尺寸、字体资源与真实嵌入、矢量/内嵌栅格及实际渲染；无 PyMuPDF 时自动改用 PATH 中的 Poppler `pdfinfo/pdffonts/pdfimages/pdftotext/pdftoppm` 与标准库内容流解析，不依赖个人绝对路径。真实执行状态保存在 `independent_measurements.poppler_commands`。EPS 解析 `%!PS-Adobe-/EPSF`、BoundingBox/HiResBoundingBox、showpage、有效页面操作符与内嵌字体。
 - 矢量页永远不附会 DPI。显式 DPI 仅用于并检查栅格组件；低原生像素图片不能靠画布 DPI 或放大变成高分辨率细节。
 - 尊重 facecolor/transparent、`pdf.fonttype`、`ps.fonttype`、`svg.fonttype` 和 `pdf.use14corefonts`。TIFF 没有“嵌入字体对象”；缺字体、未嵌、类型不符或不可测量均不得报通过。
 - EPS 本身不保留 alpha。有半透明 artist 时不能把忽略 alpha 说成已按背景 flatten；需要透明合成时必须真实合成。任意透明内容 flatten 与保留矢量冲突时保留 non_pass/限制。
@@ -57,4 +57,6 @@ python /skills/weekly-skill/resources/harbor_case.py finalize --case /input/case
 
 没有 Ghostscript 时，EPS 结构检查可以真实通过，但 `render.pass=false`、`status=non_pass/limitation`，总 `all_pass=false`；不得把跳过渲染称为成功。可通过环境变量 `GHOSTSCRIPT` 指向真实可执行文件，成功运行后才允许改为渲染通过。布局/边缘/重叠均为已说明的启发式，需结合预览；未运行的外部出版软件兼容性一律不声称验证。
 
-依赖：Python、Matplotlib、Pillow、PyMuPDF、NumPy；Ghostscript 可选。测试文件在 `tests/`，其临时输出不得进入提交包。安装与输入输出说明见 `README.md`，实际验证范围和限制见 `SUBMISSION.md`。
+无 PyMuPDF 的 PDF 降级并不降低真实性要求：五个 Poppler 命令必须实际成功，标准库必须提取真实内容流，`pdftoppm` 必须产出能被 Pillow 解码的 96 DPI PNG。未知 RGB/索引色栅格像素颜色、未支持的内容流、缺工具或渲染失败均不得写成通过；非空预览不能单独证明矢量。`ARTWORK_DISABLE_PYMUPDF=1` 只供测试缺库场景，不是绕过失败的选项。
+
+依赖：Python、Matplotlib、Pillow、NumPy；PyMuPDF 可选；PDF 无 PyMuPDF 时需要标准 Poppler 五命令；Ghostscript 可选。测试文件在 `tests/`，其临时输出不得进入提交包。安装与输入输出说明见 `README.md`，实际验证范围和限制见 `SUBMISSION.md`。
